@@ -378,6 +378,7 @@ namespace gs {
                 json["dataset"]["images"] = params.dataset.images;
                 json["dataset"]["resolution"] = params.dataset.resolution;
                 json["dataset"]["test_every"] = params.dataset.test_every;
+                json["dataset"]["masks"] = params.dataset.masks;
 
                 // Optimization configuration
                 nlohmann::json opt_json;

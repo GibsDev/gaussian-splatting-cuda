@@ -6,6 +6,7 @@
 #include <expected>
 #include <numeric>
 #include <print>
+#include <filesystem>
 
 namespace gs {
 
@@ -36,11 +37,12 @@ namespace gs {
         }
     }
 
-    std::expected<torch::Tensor, std::string> Trainer::compute_photometric_loss(
-        const RenderOutput& render_output,
-        const torch::Tensor& gt_image,
-        const SplatData& splatData,
-        const param::OptimizationParameters& opt_params) {
+        std::expected<torch::Tensor, std::string> Trainer::compute_photometric_loss(
+         const RenderOutput& render_output,
+         const torch::Tensor& gt_image,
+         const torch::Tensor& mask,
+         const SplatData& splatData,
+         const param::OptimizationParameters& opt_params) {
 
         try {
             // Ensure images have same dimensions
@@ -54,6 +56,19 @@ namespace gs {
             TORCH_CHECK(rendered.sizes() == gt.sizes(),
                         "ERROR: size mismatch – rendered ", rendered.sizes(),
                         " vs. ground truth ", gt.sizes());
+
+            // Apply mask if provided: mask expected shape [B, 1, H, W] or [1, H, W]
+            if (mask.defined() && mask.numel() > 0) {
+                torch::Tensor m = mask;
+                if (m.dim() == 3) {
+                    m = m.unsqueeze(0);
+                }
+                if (m.size(1) == 1) {
+                    m = m.repeat({1, rendered.size(1), 1, 1});
+                }
+                rendered = rendered * m;
+                gt = gt * m;
+            }
 
             // Base loss: L1 + SSIM
             auto l1_loss = torch::l1_loss(rendered, gt);
@@ -162,6 +177,22 @@ namespace gs {
         // Print render mode configuration
         std::println("Render mode: {}", params.optimization.render_mode);
         std::println("Visualization: {}", params.optimization.headless ? "disabled" : "enabled");
+
+        // Print mask usage if applicable
+        try {
+            std::filesystem::path images_root = params.dataset.data_path / params.dataset.images;
+            std::filesystem::path default_masks = images_root.parent_path() / "masks";
+            std::filesystem::path masks_root;
+            if (!params.dataset.masks.empty()) {
+                masks_root = params.dataset.masks;
+            } else if (std::filesystem::exists(default_masks)) {
+                masks_root = default_masks;
+            }
+            if (!masks_root.empty()) {
+                std::println("Masks detected. Using masks from: {}", masks_root.string());
+            }
+        } catch (...) {
+        }
     }
 
     Trainer::~Trainer() {
@@ -221,12 +252,13 @@ namespace gs {
         }
     }
 
-    std::expected<Trainer::StepResult, std::string> Trainer::train_step(
-        int iter,
-        Camera* cam,
-        torch::Tensor gt_image,
-        RenderMode render_mode,
-        std::stop_token stop_token) {
+        std::expected<Trainer::StepResult, std::string> Trainer::train_step(
+         int iter,
+         Camera* cam,
+         torch::Tensor gt_image,
+         torch::Tensor mask,
+         RenderMode render_mode,
+         std::stop_token stop_token) {
 
         try {
             if (cam->radial_distortion().numel() != 0 ||
@@ -287,6 +319,7 @@ namespace gs {
             // Compute losses using the factored-out functions
             auto loss_result = compute_photometric_loss(r_output,
                                                         gt_image,
+                                                        mask,
                                                         strategy_->get_model(),
                                                         params_.optimization);
             if (!loss_result) {
@@ -434,7 +467,7 @@ namespace gs {
                     Camera* cam = camera_with_image.camera;
                     torch::Tensor gt_image = std::move(camera_with_image.image);
 
-                    auto step_result = train_step(iter, cam, gt_image, render_mode, stop_token);
+                    auto step_result = train_step(iter, cam, gt_image, camera_with_image.mask, render_mode, stop_token);
                     if (!step_result) {
                         return std::unexpected(step_result.error());
                     }

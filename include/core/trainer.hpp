@@ -71,15 +71,17 @@ namespace gs {
             int iter,
             Camera* cam,
             torch::Tensor gt_image,
+            torch::Tensor mask,
             RenderMode render_mode,
             std::stop_token stop_token = {});
 
         // Protected methods for computing loss - now return expected values
-        std::expected<torch::Tensor, std::string> compute_photometric_loss(
-            const RenderOutput& render_output,
-            const torch::Tensor& gt_image,
-            const SplatData& splatData,
-            const param::OptimizationParameters& opt_params);
+                std::expected<torch::Tensor, std::string> compute_photometric_loss(
+             const RenderOutput& render_output,
+             const torch::Tensor& gt_image,
+             const torch::Tensor& mask,
+             const SplatData& splatData,
+             const param::OptimizationParameters& opt_params);
 
         std::expected<torch::Tensor, std::string> compute_scale_reg_loss(
             const SplatData& splatData,

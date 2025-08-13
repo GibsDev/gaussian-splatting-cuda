@@ -376,6 +376,16 @@ Training with step scaling for multiple checkpoints:
     -i 10000
 ```
 
+Training with boolean masks:
+```bash
+./build/gaussian_splatting_cuda \
+    -d data/garden \
+    -o output/garden \
+    --use-masks \
+    --masks masks \
+    --eval
+```
+
 ## Configuration Files
 
 The implementation uses JSON configuration files located in the `parameter/` directory:

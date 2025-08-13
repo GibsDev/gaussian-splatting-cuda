@@ -3,6 +3,7 @@
 #include "core/camera.hpp"
 #include "core/colmap_reader.hpp"
 #include "core/parameters.hpp"
+#include "core/image_io.hpp"
 #include <expected>
 #include <format>
 #include <memory>
@@ -13,6 +14,7 @@
 struct CameraWithImage {
     Camera* camera;
     torch::Tensor image;
+    torch::Tensor mask;
 };
 
 using CameraExample = torch::data::Example<CameraWithImage, torch::Tensor>;
@@ -44,6 +46,22 @@ public:
             }
         }
 
+        // Resolve masks root path
+        // If params.masks is provided, use it. Otherwise, default to sibling of images folder named "masks" if it exists.
+        try {
+            if (!params.masks.empty()) {
+                _masks_root = params.masks;
+            } else {
+                auto images_root = params.data_path / params.images;
+                auto candidate = images_root.parent_path() / "masks";
+                if (std::filesystem::exists(candidate)) {
+                    _masks_root = candidate;
+                }
+            }
+        } catch (...) {
+            _masks_root.clear();
+        }
+
         std::cout << "Dataset created with " << _indices.size()
                   << " images (split: " << static_cast<int>(_split) << ")" << std::endl;
     }
@@ -64,8 +82,44 @@ public:
         // Just load image - no prefetching since indices are random
         torch::Tensor image = cam->load_and_get_image(_datasetConfig.resolution);
 
+        // Try to load mask if masks root is set and corresponding file exists
+        torch::Tensor mask; // undefined if not available
+        if (!_masks_root.empty()) {
+            std::filesystem::path mask_path = _masks_root / cam->image_name();
+            mask_path += ".png";
+            if (std::filesystem::exists(mask_path)) {
+                unsigned char* data;
+                int w, h, c;
+                auto result = load_image(mask_path, _datasetConfig.resolution);
+                data = std::get<0>(result);
+                w = std::get<1>(result);
+                h = std::get<2>(result);
+                c = std::get<3>(result);
+
+                auto pinned_options = torch::TensorOptions().dtype(torch::kUInt8).pinned_memory(true);
+                torch::Tensor img = torch::from_blob(
+                                       data,
+                                       {h, w, c},
+                                       {w * c, c, 1},
+                                       pinned_options)
+                                       .to(torch::kFloat32)
+                                       .clone() /
+                                   255.0f;
+                free_image(data);
+
+                if (img.dim() == 3 && img.size(2) > 1) {
+                    mask = (0.299f * img.index({torch::indexing::Slice(), torch::indexing::Slice(), 0}) +
+                            0.587f * img.index({torch::indexing::Slice(), torch::indexing::Slice(), 1}) +
+                            0.114f * img.index({torch::indexing::Slice(), torch::indexing::Slice(), 2}));
+                } else {
+                    mask = img.squeeze(-1);
+                }
+                mask = (mask >= 0.999f).to(torch::kFloat32).unsqueeze(0).to(torch::kCUDA, /*non_blocking=*/true);
+            }
+        }
+
         // Return camera pointer and image
-        return {{cam.get(), std::move(image)}, torch::empty({})};
+        return {{cam.get(), std::move(image), std::move(mask)}, torch::empty({})};
     }
 
     torch::optional<size_t> size() const override {
@@ -83,6 +137,7 @@ private:
     const gs::param::DatasetConfig& _datasetConfig;
     Split _split;
     std::vector<size_t> _indices;
+    std::filesystem::path _masks_root;
 };
 
 inline std::expected<std::tuple<std::shared_ptr<CameraDataset>, torch::Tensor>, std::string>

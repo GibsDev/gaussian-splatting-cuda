@@ -51,6 +51,7 @@ namespace {
             ::args::ValueFlag<int> resolution(parser, "resolution", "Set resolution", {'r', "resolution"});
             ::args::ValueFlag<int> max_cap(parser, "max_cap", "Max Gaussians for MCMC", {"max-cap"});
             ::args::ValueFlag<std::string> images_folder(parser, "images", "Images folder name", {"images"});
+            ::args::ValueFlag<std::string> masks_folder(parser, "masks", "Masks root path (COLMAP-style). Default: sibling of images folder named 'masks' if exists.", {"masks"});
             ::args::ValueFlag<int> test_every(parser, "test_every", "Use every Nth image as test", {"test-every"});
             ::args::ValueFlag<float> steps_scaler(parser, "steps_scaler", "Scale training steps by factor", {"steps-scaler"});
             ::args::ValueFlag<int> sh_degree_interval(parser, "sh_degree_interval", "SH degree interval", {"sh-degree-interval"});
@@ -133,6 +134,7 @@ namespace {
             setVal(resolution, ds.resolution);
             setVal(max_cap, opt.max_cap);
             setVal(images_folder, ds.images);
+            setVal(masks_folder, ds.masks);
             setVal(test_every, ds.test_every);
             setVal(steps_scaler, opt.steps_scaler);
             setVal(sh_degree_interval, opt.sh_degree_interval);

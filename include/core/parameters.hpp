@@ -56,6 +56,7 @@ namespace gs {
             std::string images = "images";
             int resolution = -1;
             int test_every = 8;
+            std::string masks = ""; // Optional masks root path; if empty, default to sibling of images folder named "masks"
         };
 
         struct TrainingParameters {
