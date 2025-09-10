@@ -37,6 +37,7 @@ services:
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
       - ${HOME}/.Xauthority:/home/${USERNAME}/.Xauthority:rw
       - ${HOME}/.ssh:/home/${USERNAME}/.ssh:ro
+      - ${HOME}/Documents/insv-extractor/output:/home/${USERNAME}/projects/gaussian-splatting-cuda/insv-data:ro
     deploy:
       resources:
         reservations:

@@ -795,9 +795,10 @@ namespace gs {
                 callback_stream_.synchronize();
             }
 
-            training_complete:
-                if (params_.optimization.use_attention_mask)
-                    prune_after_training(0.8);
+            // Disable pruning after training
+            // training_complete:
+            //     if (params_.optimization.use_attention_mask)
+            //         prune_after_training(0.8);
             
             // Final save if not already saved by stop request
             if (!stop_requested_.load() && !stop_token.stop_requested()) {
@@ -991,7 +992,8 @@ namespace gs {
         auto keep_mask = (tot >= min_visibility_count) & (ratio >= threshold);
 
         const int removed = (keep_mask == 0).sum().item<int>();
-        model.filterByMask(keep_mask);
+        // Disable removing splats from masks
+        // model.filterByMask(keep_mask);
 
         std::cout << "[Trainer] prune_after_training (projection-only): removed "
                   << removed << " / " << N << " splats (thr=" << threshold

@@ -497,7 +497,7 @@ namespace gs::loader {
 
             out[i] = it->second;
             out[i]._image_path = images_path / img._name;
-            out[i]._mask_path = masks_path / img._name;
+            out[i]._mask_path = masks_path / (img._name + ".png");
             out[i]._image_name = img._name;
 
             out[i]._R = qvec2rotmat(img._qvec);
