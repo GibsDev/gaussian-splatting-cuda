@@ -162,4 +162,54 @@ namespace gs {
         size_t num_bytes = w * h * c * sizeof(float);
         return num_bytes;
     }
+
+    torch::Tensor Camera::load_and_get_mask(int resize_factor) {
+        if (!_mask_path.has_value()) {
+            throw std::runtime_error("No mask path set for camera");
+        }
+        
+        // Use pinned memory for faster GPU transfer
+        auto pinned_options = torch::TensorOptions().dtype(torch::kUInt8).pinned_memory(true);
+        
+        unsigned char* data;
+        int w, h, c;
+        
+        // Load mask image synchronously
+        auto result = load_image(_mask_path.value(), resize_factor);
+        data = std::get<0>(result);
+        w = std::get<1>(result);
+        h = std::get<2>(result);
+        c = std::get<3>(result);
+        
+        // Create tensor from pinned memory
+        torch::Tensor mask = torch::from_blob(
+            data,
+            {h, w, c},
+            {w * c, c, 1},
+            pinned_options);
+        
+        // Use the CUDA stream for async transfer
+        at::cuda::CUDAStreamGuard guard(_stream);
+        
+        // Transfer to GPU and convert to boolean
+        mask = mask.to(torch::kCUDA, /*non_blocking=*/true);
+        
+        // Convert to boolean (assuming mask values > 128 are valid)
+        mask = (mask > 128).to(torch::kBool);
+        
+        // If multi-channel, take first channel only
+        if (c > 1) {
+            mask = mask.select(2, 0);  // Shape: [H, W]
+        } else {
+            mask = mask.squeeze(2);    // Remove channel dimension: [H, W]
+        }
+        
+        // Free the original data
+        free_image(data);
+        
+        // Ensure the transfer is complete before returning
+        _stream.synchronize();
+        
+        return mask;  // Shape: [H, W]
+    }
 } // namespace gs

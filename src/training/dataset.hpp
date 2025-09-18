@@ -18,6 +18,7 @@ namespace gs::training {
     struct CameraWithImage {
         Camera* camera;
         torch::Tensor image;
+        std::optional<torch::Tensor> mask;  // Optional mask tensor
     };
 
     using CameraExample = torch::data::Example<CameraWithImage, torch::Tensor>;
@@ -70,7 +71,14 @@ namespace gs::training {
             auto& cam = _cameras[camera_idx];
 
             torch::Tensor image = cam->load_and_get_image(_datasetConfig.resize_factor);
-            return {{cam.get(), std::move(image)}, torch::empty({})};
+            
+            // Load mask if available
+            std::optional<torch::Tensor> mask;
+            if (cam->has_mask()) {
+                mask = cam->load_and_get_mask(_datasetConfig.resize_factor);
+            }
+            
+            return {{cam.get(), std::move(image), mask}, torch::empty({})};
         }
 
         torch::optional<size_t> size() const override {

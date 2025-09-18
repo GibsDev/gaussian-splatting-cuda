@@ -8,6 +8,7 @@
 #include <c10/cuda/CUDAStream.h>
 #include <filesystem>
 #include <future>
+#include <optional>
 #include <string>
 #include <torch/torch.h>
 
@@ -79,6 +80,14 @@ namespace gs {
         float FoVx() const noexcept { return _FoVx; }
         float FoVy() const noexcept { return _FoVy; }
 
+        // Mask-related methods
+        void set_mask_path(const std::filesystem::path& mask_path) { _mask_path = mask_path; }
+        std::optional<std::filesystem::path> mask_path() const { return _mask_path; }
+        bool has_mask() const { return _mask_path.has_value(); }
+        
+        // Load mask from disk and return it
+        torch::Tensor load_and_get_mask(int resize_factor = -1);
+
     private:
         // IDs
         float _FoVx = 0.f;
@@ -111,6 +120,9 @@ namespace gs {
 
         // CUDA stream for async operations
         at::cuda::CUDAStream _stream = at::cuda::getStreamFromPool(false);
+        
+        // Mask path (optional)
+        std::optional<std::filesystem::path> _mask_path;
     };
     inline float focal2fov(float focal, int pixels) {
         return 2.0f * std::atan(pixels / (2.0f * focal));

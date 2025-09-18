@@ -103,6 +103,7 @@ namespace gs::training {
     std::expected<torch::Tensor, std::string> Trainer::compute_photometric_loss(
         const RenderOutput& render_output,
         const torch::Tensor& gt_image,
+        const std::optional<torch::Tensor>& mask,
         const SplatData& splatData,
         const param::OptimizationParameters& opt_params) {
         try {
@@ -118,7 +119,57 @@ namespace gs::training {
                         "ERROR: size mismatch – rendered ", rendered.sizes(),
                         " vs. ground truth ", gt.sizes());
 
-            // Base loss: L1 + SSIM
+            // Apply mask if available (nerfstudio approach)
+            if (mask.has_value()) {
+                torch::Tensor mask_tensor = mask.value();
+                
+                // Debug: Log tensor shapes
+                LOG_TRACE("Original mask shape: [{}, {}, {}, {}]", 
+                         mask_tensor.dim() > 0 ? mask_tensor.size(0) : 0,
+                         mask_tensor.dim() > 1 ? mask_tensor.size(1) : 0,
+                         mask_tensor.dim() > 2 ? mask_tensor.size(2) : 0,
+                         mask_tensor.dim() > 3 ? mask_tensor.size(3) : 0);
+                LOG_TRACE("GT image shape: [{}, {}, {}, {}]", 
+                         gt.dim() > 0 ? gt.size(0) : 0,
+                         gt.dim() > 1 ? gt.size(1) : 0,
+                         gt.dim() > 2 ? gt.size(2) : 0,
+                         gt.dim() > 3 ? gt.size(3) : 0);
+                LOG_TRACE("Rendered image shape: [{}, {}, {}, {}]", 
+                         rendered.dim() > 0 ? rendered.size(0) : 0,
+                         rendered.dim() > 1 ? rendered.size(1) : 0,
+                         rendered.dim() > 2 ? rendered.size(2) : 0,
+                         rendered.dim() > 3 ? rendered.size(3) : 0);
+                
+                // Ensure mask matches image dimensions
+                // Images are [1, 3, H, W] or [1, H, W, 3] format
+                if (mask_tensor.dim() == 2) {
+                    // mask_tensor is [H, W], need to match image format
+                    if (gt.size(1) == 3) {
+                        // Images are [1, 3, H, W] - channels first
+                        mask_tensor = mask_tensor.unsqueeze(0).unsqueeze(0); // [1, 1, H, W]
+                        mask_tensor = mask_tensor.expand({gt.size(0), gt.size(1), gt.size(2), gt.size(3)});
+                    } else {
+                        // Images are [1, H, W, 3] - channels last  
+                        mask_tensor = mask_tensor.unsqueeze(0).unsqueeze(-1); // [1, H, W, 1]
+                        mask_tensor = mask_tensor.expand_as(gt);
+                    }
+                }
+                
+                // Convert mask to same dtype as images
+                mask_tensor = mask_tensor.to(gt.dtype());
+                
+                // Apply mask to BOTH images (nerfstudio approach)
+                gt = gt * mask_tensor;
+                rendered = rendered * mask_tensor;
+                
+                LOG_TRACE("Applied mask to both GT and rendered images, final mask shape: [{}, {}, {}, {}]",
+                         mask_tensor.dim() > 0 ? mask_tensor.size(0) : 0,
+                         mask_tensor.dim() > 1 ? mask_tensor.size(1) : 0,
+                         mask_tensor.dim() > 2 ? mask_tensor.size(2) : 0,
+                         mask_tensor.dim() > 3 ? mask_tensor.size(3) : 0);
+            }
+
+            // Compute losses on masked images
             auto l1_loss = torch::l1_loss(rendered, gt);
             auto ssim_loss = 1.f - fused_ssim(rendered, gt, "valid", /*train=*/true);
             torch::Tensor loss = (1.f - opt_params.lambda_dssim) * l1_loss +
@@ -578,6 +629,7 @@ namespace gs::training {
         int iter,
         Camera* cam,
         torch::Tensor gt_image,
+        const std::optional<torch::Tensor>& mask,
         RenderMode render_mode,
         std::stop_token stop_token) {
         try {
@@ -665,6 +717,7 @@ namespace gs::training {
             // Compute losses
             auto loss_result = compute_photometric_loss(r_output,
                                                         gt_image,
+                                                        mask,
                                                         strategy_->get_model(),
                                                         params_.optimization);
             if (!loss_result) {
@@ -914,8 +967,14 @@ namespace gs::training {
                 auto camera_with_image = batch[0].data;
                 Camera* cam = camera_with_image.camera;
                 torch::Tensor gt_image = std::move(camera_with_image.image).to(torch::kCUDA, /*non_blocking=*/true);
+                
+                // Get mask if available
+                std::optional<torch::Tensor> mask;
+                if (camera_with_image.mask.has_value()) {
+                    mask = camera_with_image.mask.value().to(torch::kCUDA, /*non_blocking=*/true);
+                }
 
-                auto step_result = train_step(iter, cam, gt_image, render_mode, stop_token);
+                auto step_result = train_step(iter, cam, gt_image, mask, render_mode, stop_token);
                 if (!step_result) {
                     return std::unexpected(step_result.error());
                 }

@@ -118,6 +118,7 @@ namespace gs::training {
             int iter,
             Camera* cam,
             torch::Tensor gt_image,
+            const std::optional<torch::Tensor>& mask,
             RenderMode render_mode,
             std::stop_token stop_token = {});
 
@@ -125,6 +126,7 @@ namespace gs::training {
         std::expected<torch::Tensor, std::string> compute_photometric_loss(
             const RenderOutput& render_output,
             const torch::Tensor& gt_image,
+            const std::optional<torch::Tensor>& mask,
             const SplatData& splatData,
             const param::OptimizationParameters& opt_params);
 

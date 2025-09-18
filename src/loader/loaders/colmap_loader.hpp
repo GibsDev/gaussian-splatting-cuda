@@ -6,6 +6,10 @@
 
 #include "loader/loader_interface.hpp"
 
+namespace gs {
+    class Camera;  // Forward declaration
+}
+
 namespace gs::loader {
 
     /**
@@ -24,6 +28,11 @@ namespace gs::loader {
         std::string name() const override;
         std::vector<std::string> supportedExtensions() const override;
         int priority() const override;
+
+    private:
+        // Helper function to detect and set mask paths for cameras
+        void detect_and_set_masks(const std::filesystem::path& dataset_path, 
+                                 std::vector<std::shared_ptr<gs::Camera>>& cameras);
     };
 
 } // namespace gs::loader

@@ -201,6 +201,9 @@ namespace gs::loader {
                 cameras.push_back(std::move(cam));
             }
 
+            // Detect and set mask paths for cameras
+            detect_and_set_masks(path, cameras);
+
             // Create dataset configuration with actual images folder
             gs::param::DatasetConfig dataset_config;
             dataset_config.data_path = path;
@@ -298,4 +301,39 @@ namespace gs::loader {
     int ColmapLoader::priority() const {
         return 5; // Medium priority
     }
+
+    void ColmapLoader::detect_and_set_masks(const std::filesystem::path& dataset_path, 
+                                           std::vector<std::shared_ptr<gs::Camera>>& cameras) {
+        // COLMAP convention: masks directory at dataset root
+        std::filesystem::path masks_dir = dataset_path / "masks";
+        
+        if (!std::filesystem::exists(masks_dir)) {
+            LOG_DEBUG("No masks directory found at: {}", masks_dir.string());
+            return;
+        }
+        
+        int masks_found = 0;
+        
+        for (auto& camera : cameras) {
+            // Get the relative image path from images directory (e.g., "subfolder/image.jpg")
+            std::string image_name = camera->image_name();
+            
+            // COLMAP convention: mask path = masks/subfolder/image.jpg.png
+            // This preserves the exact directory structure and filename
+            std::filesystem::path mask_path = masks_dir / (image_name + ".png");
+            
+            if (std::filesystem::exists(mask_path)) {
+                camera->set_mask_path(mask_path);
+                LOG_DEBUG("Found mask for {}: {}", image_name, mask_path.string());
+                masks_found++;
+            }
+        }
+        
+        if (masks_found > 0) {
+            LOG_INFO("Found {} masks for {} cameras (COLMAP convention)", masks_found, cameras.size());
+        } else {
+            LOG_DEBUG("No masks found following COLMAP convention (masks/path/to/image.ext.png)");
+        }
+    }
+
 } // namespace gs::loader
