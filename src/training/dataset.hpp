@@ -70,7 +70,7 @@ namespace gs::training {
             size_t camera_idx = _indices[index];
             auto& cam = _cameras[camera_idx];
 
-            torch::Tensor image = cam->load_and_get_image(_datasetConfig.resize_factor);
+            torch::Tensor image = cam->load_and_get_image(_datasetConfig.resize_factor, _datasetConfig.max_width);
             
             // Load mask if available
             std::optional<torch::Tensor> mask;
@@ -97,11 +97,7 @@ namespace gs::training {
             }
             size_t total_bytes = 0;
             for (const auto& cam : _cameras) {
-                total_bytes += cam->get_num_bytes_from_file();
-            }
-            // Adjust for resolution factor if specified
-            if (_datasetConfig.resize_factor > 0) {
-                total_bytes /= _datasetConfig.resize_factor * _datasetConfig.resize_factor;
+                total_bytes += cam->get_num_bytes_from_file(_datasetConfig.resize_factor, _datasetConfig.max_width);
             }
             return total_bytes;
         }
@@ -115,6 +111,7 @@ namespace gs::training {
             return std::nullopt;
         }
         void set_resize_factor(int resize_factor) { _datasetConfig.resize_factor = resize_factor; }
+        void set_max_width(int max_width) { _datasetConfig.max_width = max_width; }
 
     private:
         std::vector<std::shared_ptr<Camera>> _cameras;
@@ -159,6 +156,7 @@ namespace gs::training {
             // Set up load options
             gs::loader::LoadOptions options{
                 .resize_factor = datasetConfig.resize_factor,
+                .max_width = datasetConfig.max_width,
                 .images_folder = datasetConfig.images,
                 .validate_only = false};
 
@@ -206,6 +204,7 @@ namespace gs::training {
             // Set up load options
             gs::loader::LoadOptions options{
                 .resize_factor = datasetConfig.resize_factor,
+                .max_width = datasetConfig.max_width,
                 .images_folder = datasetConfig.images,
                 .validate_only = false};
 

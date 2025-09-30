@@ -4,6 +4,7 @@
 
 #pragma once
 #include "core/event_bus.hpp"
+#include "geometry/bounding_box.hpp"
 #include <filesystem>
 #include <glm/glm.hpp>
 #include <optional>
@@ -52,7 +53,9 @@ namespace gs {
             EVENT(GoToCamView, int cam_id;);
             EVENT(AddPLY, std::filesystem::path path; std::string name;);
             EVENT(RemovePLY, std::string name;);
+            EVENT(RenamePLY, std::string old_name; std::string new_name;);
             EVENT(SetPLYVisibility, std::string name; bool visible;);
+            EVENT(CropPLY, gs::geometry::BoundingBox crop_box;);
             EVENT(CyclePLY, );
             EVENT(ToggleSplitView, );
             EVENT(ToggleGTComparison, );
@@ -135,6 +138,7 @@ namespace gs {
             EVENT(CameraMove, glm::mat3 rotation; glm::vec3 translation;);
             EVENT(SpeedChanged, float current_speed; float max_speed;);
             EVENT(RenderSettingsChanged,
+                  std::optional<int> sh_degree;
                   std::optional<float> fov;
                   std::optional<float> scaling_modifier;
                   std::optional<bool> antialiasing;

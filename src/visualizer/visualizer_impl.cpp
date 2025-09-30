@@ -397,7 +397,8 @@ namespace gs::visualizer {
         if (project_) {
             try {
                 LOG_TIMER("LoadProject");
-
+                // write to project file on every change - maybe configurable in the future?
+                project_->setUpdateFileOnChange(true);
                 // slicing intended
                 auto dataset = static_cast<const param::DatasetConfig&>(project_->getProjectData().data_set_info);
                 if (!dataset.data_path.empty()) {
@@ -408,7 +409,8 @@ namespace gs::visualizer {
                         throw std::runtime_error(std::format("Failed to load dataset from project: {}", result.error()));
                     }
                 }
-
+                // update the project of all the different managers
+                updateProjectOnModules();
                 // load plys
                 LoadProjectPlys();
 
@@ -446,7 +448,10 @@ namespace gs::visualizer {
         // set all of the nodes to invisible except the last one
         for (auto it = plys.begin(); it != plys.end(); ++it) {
             std::string ply_name = it->ply_name;
-
+            if (!std::filesystem::exists(it->ply_path)) {
+                LOG_ERROR("ply path not exists {}. skip loading", it->ply_path.string());
+                continue;
+            }
             bool is_last = (std::next(it) == plys.end());
             LOG_TRACE("Adding PLY '{}' to scene (visible: {})", ply_name, is_last);
             scene_manager_->addSplatFile(it->ply_path, ply_name, is_last);
@@ -608,6 +613,11 @@ namespace gs::visualizer {
                     LOG_ERROR("porting project failed. Dst dir {} ", project_->getProjectOutputFolder().string());
                 }
                 project_->setIsTempProject(false);
+
+                for (const auto& ply : project_->getPlys()) {
+                    scene_manager_->updatePlyPath(ply.ply_name, ply.ply_path);
+                }
+
             } else {
                 if (!project_->writeToFile()) {
                     LOG_ERROR("save project failed {} ", project_->getProjectFileName().string());
@@ -638,6 +648,9 @@ namespace gs::visualizer {
     void VisualizerImpl::updateProjectOnModules() {
         if (trainer_manager_) {
             trainer_manager_->setProject(project_);
+        }
+        if (scene_manager_) {
+            scene_manager_->setProject(project_);
         }
     }
 } // namespace gs::visualizer

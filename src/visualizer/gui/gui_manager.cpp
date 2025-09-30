@@ -40,6 +40,7 @@ namespace gs::gui {
         window_states_["project_changed_dialog_box"] = false;
         window_states_["save_project_browser_before_exit"] = false;
         window_states_["system_console"] = false;
+        window_states_["training_tab"] = false;
 
         // Initialize speed overlay state
         speed_overlay_visible_ = false;
@@ -69,17 +70,16 @@ namespace gs::gui {
         ImGui_ImplGlfw_InitForOpenGL(viewer_->getWindow(), true);
         ImGui_ImplOpenGL3_Init("#version 430");
 
+        float xscale, yscale;
+        glfwGetWindowContentScale(viewer_->getWindow(), &xscale, &yscale);
+
+        // some clamping / safety net for weird DPI values
+        xscale = std::clamp(xscale, 1.0f, 2.0f);
+
         // Set application icon - use the resource path helper
         try {
-            auto icon_path = gs::visualizer::getAssetPath("lichtfeld-icon.png");
-            auto result = load_image_with_alpha(icon_path);
-            unsigned char* data;
-            int width, height, channels = 0;
-
-            data = std::get<0>(result);
-            width = std::get<1>(result);
-            height = std::get<2>(result);
-            channels = std::get<3>(result);
+            const auto icon_path = gs::visualizer::getAssetPath("lichtfeld-icon.png");
+            const auto [data, width, height, channels] = load_image_with_alpha(icon_path);
 
             GLFWimage image{width, height, data};
             glfwSetWindowIcon(viewer_->getWindow(), 1, &image);
@@ -91,7 +91,7 @@ namespace gs::gui {
         // Load fonts - use the resource path helper
         try {
             auto font_path = gs::visualizer::getAssetPath("JetBrainsMono-Regular.ttf");
-            io.Fonts->AddFontFromFileTTF(font_path.string().c_str(), 14.0f);
+            io.Fonts->AddFontFromFileTTF(font_path.string().c_str(), 14.0f * xscale);
         } catch (const std::exception& e) {
             // If font loading fails, just use the default font
             LOG_WARN("Could not load custom font: {}", e.what());
@@ -208,12 +208,13 @@ namespace gs::gui {
             ImGui::DockBuilderAddNode(dockspace_id, dockspace_flags | ImGuiDockNodeFlags_DockSpace);
             ImGui::DockBuilderSetNodeSize(dockspace_id, main_viewport->WorkSize);
 
-            ImGuiID dock_id_left = ImGui::DockBuilderSplitNode(dockspace_id, ImGuiDir_Left, 0.2f, nullptr, &dockspace_id);
+            ImGuiID dock_id_left = ImGui::DockBuilderSplitNode(dockspace_id, ImGuiDir_Left, 0.25f, nullptr, &dockspace_id);
             ImGuiID dock_id_right = ImGui::DockBuilderSplitNode(dockspace_id, ImGuiDir_Right, 0.2f, nullptr, &dockspace_id);
 
             // Dock windows
-            ImGui::DockBuilderDockWindow("Rendering Settings", dock_id_left);
+            ImGui::DockBuilderDockWindow("Rendering", dock_id_left);
             ImGui::DockBuilderDockWindow("Scene", dock_id_right);
+            ImGui::DockBuilderDockWindow("Training", dock_id_left);
 
             ImGui::DockBuilderFinish(dockspace_id);
         }
@@ -229,23 +230,35 @@ namespace gs::gui {
         // Draw docked panels
         if (show_main_panel_) {
             ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.5f, 0.5f, 0.5f, 0.8f));
-            if (ImGui::Begin("Rendering Settings", &show_main_panel_)) {
+            if (ImGui::Begin("Rendering", nullptr)) {
                 // Draw contents without the manual sizing/positioning
-                panels::DrawWindowControls(ctx);
-                ImGui::Separator();
                 widgets::DrawModeStatusWithContentSwitch(ctx);
                 ImGui::Separator();
                 panels::DrawRenderingSettings(ctx);
                 ImGui::Separator();
-                if (viewer_->getTrainer()) {
-                    panels::DrawTrainingControls(ctx);
-                    ImGui::Separator();
-                }
-                panels::DrawProgressInfo(ctx);
-                ImGui::Separator();
                 panels::DrawToolsPanel(ctx);
+                panels::DrawSystemConsoleButton(ctx);
             }
             ImGui::End();
+
+            if (viewer_->getTrainer() && !window_states_["training_tab"]) {
+                ImGui::SetWindowFocus("Rendering");
+                window_states_["training_tab"] = true;
+            }
+
+            if (!viewer_->getTrainer()) {
+                window_states_["training_tab"] = false;
+            }
+
+            if (window_states_["training_tab"]) {
+                if (ImGui::Begin("Training", nullptr)) {
+                    panels::DrawTrainingControls(ctx);
+                    ImGui::Separator();
+                    panels::DrawProgressInfo(ctx);
+                }
+                ImGui::End();
+            }
+
             ImGui::PopStyleColor();
         }
 
@@ -264,7 +277,11 @@ namespace gs::gui {
         }
 
         if (window_states_["save_project_browser_before_exit"]) {
+#ifdef WIN32
+            bool was_project_saved = save_project_browser_->SaveProjectFileDialog(&window_states_["save_project_browser_before_exit"]);
+#else
             bool was_project_saved = save_project_browser_->render(&window_states_["save_project_browser_before_exit"]);
+#endif
             if (was_project_saved) {
                 force_exit_ = true;
                 glfwSetWindowShouldClose(viewer_->getWindow(), true);

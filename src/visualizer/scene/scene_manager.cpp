@@ -67,6 +67,14 @@ namespace gs {
                 emitSceneChanged();
             }
         });
+
+        cmd::CropPLY::when([this](const auto& cmd) {
+            handleCropActivePly(cmd.crop_box);
+        });
+
+        cmd::RenamePLY::when([this](const auto& cmd) {
+            handleRenamePly(cmd);
+        });
     }
 
     void SceneManager::changeContentType(const ContentType& type) {
@@ -93,6 +101,7 @@ namespace gs {
             auto loader = gs::loader::Loader::create();
             gs::loader::LoadOptions options{
                 .resize_factor = -1,
+                .max_width = 3840,
                 .images_folder = "images",
                 .validate_only = false};
 
@@ -110,7 +119,7 @@ namespace gs {
             }
 
             // Add to scene
-            std::string name = path.filename().string();
+            std::string name = path.stem().string();
             size_t gaussian_count = (*splat_data)->size();
             LOG_DEBUG("Adding '{}' to scene with {} gaussians", name, gaussian_count);
 
@@ -121,7 +130,7 @@ namespace gs {
                 std::lock_guard<std::mutex> lock(state_mutex_);
                 content_type_ = ContentType::SplatFiles;
                 splat_paths_.clear();
-                splat_paths_.push_back(path);
+                splat_paths_[name] = path;
             }
 
             // Determine file type for event
@@ -172,6 +181,7 @@ namespace gs {
             auto loader = gs::loader::Loader::create();
             gs::loader::LoadOptions options{
                 .resize_factor = -1,
+                .max_width = 3840,
                 .images_folder = "images",
                 .validate_only = false};
 
@@ -206,7 +216,7 @@ namespace gs {
             // Update paths
             {
                 std::lock_guard<std::mutex> lock(state_mutex_);
-                splat_paths_.push_back(path);
+                splat_paths_[name] = path;
             }
 
             events::state::PLYAdded{
@@ -231,12 +241,15 @@ namespace gs {
         LOG_DEBUG("Removing '{}' from scene", name);
 
         scene_.removeNode(name);
+        {
+            std::lock_guard<std::mutex> lock(state_mutex_);
+            splat_paths_.erase(name);
+        }
 
         // If no nodes left, transition to empty
         if (scene_.getNodeCount() == 0) {
             std::lock_guard<std::mutex> lock(state_mutex_);
             content_type_ = ContentType::Empty;
-            splat_paths_.clear();
             LOG_DEBUG("No nodes remaining, transitioning to empty state");
         }
 
@@ -386,7 +399,7 @@ namespace gs {
             info.num_nodes = scene_.getNodeCount();
             info.source_type = "Splat";
             if (!splat_paths_.empty()) {
-                info.source_path = splat_paths_.back();
+                info.source_path = splat_paths_.rbegin()->second; // get the "last" element of the splat_paths_
                 // Determine specific type from extension
                 auto ext = info.source_path.extension().string();
                 std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
@@ -426,4 +439,165 @@ namespace gs {
         rendering_manager_ = rm;
     }
 
+    void SceneManager::handleCropActivePly(const gs::geometry::BoundingBox& crop_box) {
+        LOG_DEBUG("Starting crop operation for active PLY files");
+
+        changeContentType(ContentType::SplatFiles);
+
+        // Get all visible nodes from the scene
+        auto visible_nodes = scene_.getVisibleNodes();
+        if (visible_nodes.empty()) {
+            LOG_DEBUG("No visible nodes to crop");
+            return;
+        }
+
+        LOG_INFO("Cropping {} visible splat files", visible_nodes.size());
+
+        std::map<std::string, std::filesystem::path> crop_name_to_ply_path;
+
+        for (const auto* node : visible_nodes) {
+            const std::string& node_name = node->name;
+            const SplatData* node_data = node->model.get();
+
+            try {
+
+                LOG_DEBUG("Processing node: {}", node_name);
+
+                // Generate new name with "_crop" suffix
+                std::string crop_name = node_name + "_cropped";
+
+                // Check if cropped version already exists
+                if (scene_.getNode(crop_name) != nullptr) {
+                    LOG_DEBUG("Cropped version '{}' already exists, skipping", crop_name);
+                    continue;
+                }
+
+                // Perform the crop operation
+                auto cropped_splat = node_data->crop_by_cropbox(crop_box);
+
+                // Check if the number of splats changed after cropping
+                if (cropped_splat.size() == node_data->size()) {
+                    LOG_DEBUG("No splats were removed during cropping for '{}', skipping", node_name);
+                    continue;
+                }
+
+                LOG_DEBUG("Cropped '{}': {} -> {} splats", node_name, node_data->size(), cropped_splat.size());
+
+                // Find the original file path for this node
+                std::filesystem::path original_path;
+                {
+                    std::lock_guard<std::mutex> lock(state_mutex_);
+                    // accessing splat_paths_ is critical code
+                    if (!splat_paths_.empty()) {
+                        original_path = splat_paths_[node_name];
+                    }
+                }
+
+                if (original_path.empty()) {
+                    LOG_ERROR("Could not determine original path for node '{}'", node_name);
+                    continue;
+                }
+
+                // Create the new file path next to the original
+                std::filesystem::path crop_path = original_path.parent_path() / (crop_name + original_path.extension().string());
+
+                LOG_DEBUG("Saving cropped splat to: {}", crop_path.string());
+
+                // Save the cropped splat data
+                // We need to save as PLY format - using iteration 0 as a placeholder
+                std::filesystem::path temp_dir = crop_path.parent_path();
+                cropped_splat.save_ply(temp_dir, 0, true, crop_name); // join_threads = true for synchronous save
+
+                std::filesystem::path actual_saved_path = temp_dir / (crop_name + ".ply");
+
+                if (std::filesystem::exists(actual_saved_path)) {
+                    crop_name_to_ply_path[crop_name] = actual_saved_path;
+                    LOG_INFO("Successfully saved cropped splat: {}", actual_saved_path.string());
+                } else {
+                    LOG_ERROR("Failed to save cropped splat file: {}", actual_saved_path.string());
+                }
+
+            } catch (const std::exception& e) {
+                LOG_ERROR("Failed to crop node '{}': {}", node_name, e.what());
+                continue;
+            }
+        }
+
+        // Add all successfully cropped files to the scene
+        for (const auto& [crop_name, crop_path] : crop_name_to_ply_path) {
+            try {
+                addSplatFile(crop_path, crop_name, true); // Use default name, make visible
+                if (lfs_project_) {
+                    if (!lfs_project_->addPly(false, crop_path, -1, crop_name)) {
+                        LOG_ERROR("Failed to add cropped ply '{}' to project", crop_name);
+                    }
+                }
+            } catch (const std::exception& e) {
+                LOG_ERROR("Failed to add cropped file '{}' to scene: {}", crop_path.string(), e.what());
+            }
+        }
+
+        if (!crop_name_to_ply_path.empty()) {
+            LOG_INFO("Crop operation completed. Added {} new cropped splat files", crop_name_to_ply_path.size());
+        } else {
+            LOG_INFO("Crop operation completed. No new files were created");
+        }
+    }
+
+    void SceneManager::updatePlyPath(const std::string& ply_name, const std::filesystem::path& ply_path) {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        auto it = splat_paths_.find(ply_name);
+        if (it != splat_paths_.end()) {
+            it->second = ply_path;
+        } else {
+            LOG_WARN("ply name was not found {}", ply_name);
+        }
+    }
+
+    bool SceneManager::renamePLY(const std::string& old_name, const std::string& new_name) {
+        LOG_DEBUG("Renaming '{}' to '{}'", old_name, new_name);
+
+        // Attempt to rename in the scene
+        bool success = scene_.renameNode(old_name, new_name);
+
+        if (success && old_name != new_name) {
+            // Update the splat_paths_ map to use the new name
+            {
+                std::lock_guard<std::mutex> lock(state_mutex_);
+                auto it = splat_paths_.find(old_name);
+                if (it != splat_paths_.end()) {
+                    auto path = it->second;
+
+                    splat_paths_.erase(it);
+                    std::filesystem::path new_ply_path;
+                    // chaning ply name and path
+                    std::filesystem::path new_path = path;
+                    // resposibility of file systems changes should be on the project
+                    if (lfs_project_) {
+                        auto parent = path.parent_path();
+                        auto extension = path.extension();
+                        new_path = parent / (new_name + extension.string());
+                        if (!lfs_project_->updatePlyPath(old_name, new_path)) {
+                            // os rename failed - reducing to old path
+                            new_path = path;
+                        }
+                        lfs_project_->renamePly(old_name, new_name);
+                    }
+
+                    splat_paths_[new_name] = new_path;
+                }
+            }
+
+            emitSceneChanged();
+
+            LOG_INFO("Successfully renamed '{}' to '{}'", old_name, new_name);
+        } else if (!success) {
+            LOG_WARN("Failed to rename '{}' to '{}' - name may already exist", old_name, new_name);
+        }
+
+        return success;
+    }
+    void SceneManager::handleRenamePly(const events::cmd::RenamePLY& event) {
+        renamePLY(event.old_name, event.new_name);
+    }
 } // namespace gs

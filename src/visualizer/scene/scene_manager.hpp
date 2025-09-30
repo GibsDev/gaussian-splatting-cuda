@@ -9,6 +9,7 @@
 #include "scene/scene.hpp"
 #include <filesystem>
 #include <mutex>
+#include <project/project.hpp>
 
 namespace gs {
 
@@ -63,7 +64,15 @@ namespace gs {
         // Path accessors
         std::vector<std::filesystem::path> getSplatPaths() const {
             std::lock_guard<std::mutex> lock(state_mutex_);
-            return splat_paths_;
+
+            std::vector<std::filesystem::path> values;
+            values.reserve(splat_paths_.size());
+
+            for (const auto& [key, value] : splat_paths_) {
+                values.push_back(value);
+            }
+
+            return values;
         }
 
         // Legacy compatibility
@@ -114,15 +123,22 @@ namespace gs {
 
         SceneInfo getSceneInfo() const;
 
+        void setProject(std::shared_ptr<gs::management::Project> project) { lfs_project_ = project; }
+        bool renamePLY(const std::string& old_name, const std::string& new_name);
+        void updatePlyPath(const std::string& ply_name, const std::filesystem::path& ply_path);
+
     private:
         void setupEventHandlers();
         void emitSceneChanged();
+        void handleCropActivePly(const gs::geometry::BoundingBox& crop_box);
+        void handleRenamePly(const events::cmd::RenamePLY& event);
 
         Scene scene_;
         mutable std::mutex state_mutex_;
 
         ContentType content_type_ = ContentType::Empty;
-        std::vector<std::filesystem::path> splat_paths_;
+        // splat name to splat path
+        std::map<std::string, std::filesystem::path> splat_paths_;
         std::filesystem::path dataset_path_;
 
         // Training support
@@ -133,6 +149,8 @@ namespace gs {
 
         // Cache for parameters
         std::optional<param::TrainingParameters> cached_params_;
+        // project
+        std::shared_ptr<gs::management::Project> lfs_project_ = nullptr;
     };
 
 } // namespace gs

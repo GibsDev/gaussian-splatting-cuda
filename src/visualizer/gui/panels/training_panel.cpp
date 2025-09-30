@@ -4,7 +4,9 @@
 
 #include "gui/panels/training_panel.hpp"
 #include "core/events.hpp"
+#include "core/logger.hpp"
 #include "gui/ui_widgets.hpp"
+#include "gui/utils/native_dialogs.hpp"
 #include "visualizer_impl.hpp"
 
 #include <chrono>
@@ -64,6 +66,19 @@ namespace gs::gui::panels {
         }
     };
 
+#ifdef WIN32
+    void SaveProjectFileDialog(bool* p_open) {
+        // show native windows file dialog for project directory selection
+        PWSTR filePath = nullptr;
+        if (SUCCEEDED(gs::gui::utils::selectFileNative(filePath, nullptr, 0, true))) {
+            std::filesystem::path project_path(filePath);
+            events::cmd::SaveProject{project_path}.emit();
+            LOG_INFO("Saving project file into : {}", std::filesystem::path(project_path).string());
+            *p_open = false;
+        }
+    }
+#endif // WIN32
+
     void SaveProjectButton(const UIContext& ctx, TrainingPanelState& state) {
         // Add Save Project button
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.7f, 0.3f, 0.9f, 1.0f));
@@ -121,6 +136,48 @@ namespace gs::gui::panels {
         bool dataset_params_changed = false;
 
         ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, 12.0f);
+        if (ImGui::BeginTable("DatasetTable", 2, ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn("Property", ImGuiTableColumnFlags_WidthFixed, 120.0f);
+            ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
+
+            // Iterations - EDITABLE
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::Text("Iterations:");
+            ImGui::TableNextColumn();
+            if (can_edit) {
+                ImGui::PushItemWidth(-1);
+                int iterations = static_cast<int>(opt_params.iterations);
+                if (ImGui::InputInt("##iterations", &iterations, 1000, 5000)) {
+                    if (iterations > 0 && iterations <= 1000000) {
+                        opt_params.iterations = static_cast<size_t>(iterations);
+                        opt_params_changed = true;
+                    }
+                }
+                ImGui::PopItemWidth();
+            } else {
+                ImGui::Text("%zu", opt_params.iterations);
+            }
+
+            if (opt_params.strategy == "mcmc") {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::Text("Max Gaussians:");
+                ImGui::TableNextColumn();
+                if (can_edit) {
+                    ImGui::PushItemWidth(-1);
+                    if (ImGui::InputInt("##max_cap", &opt_params.max_cap, 10000, 100000)) {
+                        if (opt_params.max_cap > 0) {
+                            opt_params_changed = true;
+                        }
+                    }
+                    ImGui::PopItemWidth();
+                } else {
+                    ImGui::Text("%d", opt_params.max_cap);
+                }
+            }
+        }
+        ImGui::EndTable();
 
         // Dataset Parameters
         if (ImGui::TreeNode("Dataset")) {
@@ -169,6 +226,22 @@ namespace gs::gui::panels {
                     ImGui::Text("%d", dataset_params.resize_factor);
                 }
 
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::Text("Max Width (px):");
+                ImGui::TableNextColumn();
+                if (can_edit) {
+                    ImGui::PushItemWidth(-1);
+                    if (ImGui::InputInt("##max_width", &dataset_params.max_width, 80, 400)) {
+                        if (dataset_params.max_width > 0 && dataset_params.max_width <= 4096) {
+                            dataset_params_changed = true;
+                        }
+                    }
+                    ImGui::PopItemWidth();
+                } else {
+                    ImGui::Text("%d", dataset_params.max_width);
+                }
+
                 // Test Every - EDITABLE (only shown if evaluation is enabled)
                 if (opt_params.enable_eval) {
                     ImGui::TableNextRow();
@@ -203,41 +276,9 @@ namespace gs::gui::panels {
 
         // Optimization Parameters
         if (ImGui::TreeNode("Optimization")) {
-            // Enabled GUI checkbox
-            if (!can_edit) {
-                ImGui::BeginDisabled();
-            }
-            bool gut_enabled = opt_params.gut;
-            if (ImGui::Checkbox("GUT", &gut_enabled)) {
-                opt_params.gut = gut_enabled;
-                opt_params_changed = true;
-            }
-            if (!can_edit) {
-                ImGui::EndDisabled();
-            }
-
             if (ImGui::BeginTable("OptimizationTable", 2, ImGuiTableFlags_SizingStretchProp)) {
                 ImGui::TableSetupColumn("Property", ImGuiTableColumnFlags_WidthFixed, 120.0f);
                 ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
-
-                // Iterations - EDITABLE
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                ImGui::Text("Iterations:");
-                ImGui::TableNextColumn();
-                if (can_edit) {
-                    ImGui::PushItemWidth(-1);
-                    int iterations = static_cast<int>(opt_params.iterations);
-                    if (ImGui::InputInt("##iterations", &iterations, 1000, 5000)) {
-                        if (iterations > 0 && iterations <= 1000000) {
-                            opt_params.iterations = static_cast<size_t>(iterations);
-                            opt_params_changed = true;
-                        }
-                    }
-                    ImGui::PopItemWidth();
-                } else {
-                    ImGui::Text("%zu", opt_params.iterations);
-                }
 
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
@@ -426,23 +467,6 @@ namespace gs::gui::panels {
                 }
 
                 // Strategy-specific parameters
-                if (opt_params.strategy == "mcmc") {
-                    ImGui::TableNextRow();
-                    ImGui::TableNextColumn();
-                    ImGui::Text("Max Gaussians:");
-                    ImGui::TableNextColumn();
-                    if (can_edit) {
-                        ImGui::PushItemWidth(-1);
-                        if (ImGui::InputInt("##max_cap", &opt_params.max_cap, 10000, 100000)) {
-                            if (opt_params.max_cap > 0) {
-                                opt_params_changed = true;
-                            }
-                        }
-                        ImGui::PopItemWidth();
-                    } else {
-                        ImGui::Text("%d", opt_params.max_cap);
-                    }
-                }
 
                 ImGui::EndTable();
             }
@@ -518,21 +542,61 @@ namespace gs::gui::panels {
                                    opt_params.antialiasing ||
                                    opt_params.gut;
 
+        has_active_features = true; // force show for now
+
         if (has_active_features && ImGui::TreeNode("Active Features")) {
             if (ImGui::BeginTable("FeaturesTable", 2, ImGuiTableFlags_SizingStretchProp)) {
                 ImGui::TableSetupColumn("Feature", ImGuiTableColumnFlags_WidthFixed, 120.0f);
                 ImGui::TableSetupColumn("Configuration", ImGuiTableColumnFlags_WidthStretch);
 
-                if (opt_params.use_bilateral_grid) {
-                    ImGui::TableNextRow();
-                    ImGui::TableNextColumn();
-                    ImGui::Text("Bilateral Grid:");
-                    ImGui::TableNextColumn();
-                    ImGui::Text("%dx%dx%d (LR: %.4f)",
-                                opt_params.bilateral_grid_X,
-                                opt_params.bilateral_grid_Y,
-                                opt_params.bilateral_grid_W,
-                                opt_params.bilateral_grid_lr);
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                bool use_bilateral_grid_enabled = opt_params.use_bilateral_grid;
+                if (!can_edit) {
+                    ImGui::BeginDisabled();
+                }
+                if (ImGui::Checkbox("Bilateral Grid", &use_bilateral_grid_enabled)) {
+                    opt_params.use_bilateral_grid = use_bilateral_grid_enabled;
+                    opt_params_changed = true;
+                }
+                if (!can_edit) {
+                    ImGui::EndDisabled();
+                }
+
+                ImGui::TableNextColumn();
+                ImGui::Text("%dx%dx%d (LR: %.4f)",
+                            opt_params.bilateral_grid_X,
+                            opt_params.bilateral_grid_Y,
+                            opt_params.bilateral_grid_W,
+                            opt_params.bilateral_grid_lr);
+
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+
+                if (!can_edit) {
+                    ImGui::BeginDisabled();
+                }
+                bool gut_enabled = opt_params.gut;
+                if (ImGui::Checkbox("GUT", &gut_enabled)) {
+                    opt_params.gut = gut_enabled;
+                    opt_params_changed = true;
+                }
+                if (!can_edit) {
+                    ImGui::EndDisabled();
+                }
+
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                bool bg_modulation_enabled = opt_params.bg_modulation;
+                if (!can_edit) {
+                    ImGui::BeginDisabled();
+                }
+                if (ImGui::Checkbox("BG Modulation", &bg_modulation_enabled)) {
+                    opt_params.bg_modulation = bg_modulation_enabled;
+                    opt_params_changed = true;
+                }
+                if (!can_edit) {
+                    ImGui::EndDisabled();
                 }
 
                 if (opt_params.pose_optimization != "none") {
@@ -559,22 +623,6 @@ namespace gs::gui::panels {
                     } else {
                         ImGui::Text("Enabled");
                     }
-                }
-
-                if (opt_params.antialiasing) {
-                    ImGui::TableNextRow();
-                    ImGui::TableNextColumn();
-                    ImGui::Text("Antialiasing:");
-                    ImGui::TableNextColumn();
-                    ImGui::Text("Enabled");
-                }
-
-                if (opt_params.gut) {
-                    ImGui::TableNextRow();
-                    ImGui::TableNextColumn();
-                    ImGui::Text("GUT Rasterizer:");
-                    ImGui::TableNextColumn();
-                    ImGui::Text("Enabled");
                 }
 
                 ImGui::EndTable();
@@ -618,6 +666,7 @@ namespace gs::gui::panels {
 
                 // Only update the fields from DatasetConfig that we allow editing
                 project_data.data_set_info.resize_factor = dataset_params.resize_factor;
+                project_data.data_set_info.max_width = dataset_params.max_width;
                 project_data.data_set_info.test_every = dataset_params.test_every;
 
                 // Set the updated project data back
@@ -805,9 +854,16 @@ namespace gs::gui::panels {
 
         ImGui::Text("Loss: %.6f", current_loss);
 
+        int num_splats = trainer_manager->getNumSplats();
+        ImGui::Text("num Splats: %d", num_splats);
+
         // Render save project file browser
         if (state.show_save_browser) {
             state.save_browser.render(&state.show_save_browser);
+#ifdef WIN32
+            SaveProjectFileDialog(&state.show_save_browser);
+            state.show_save_browser = false;
+#endif // WIN32
         }
     }
 
